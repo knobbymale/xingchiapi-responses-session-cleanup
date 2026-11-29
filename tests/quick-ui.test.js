@@ -30,3 +30,22 @@ test('Host registers a distinct maintenance command and removes it on disposal w
   apply(ctx, { selectedProviders: [] }); assert.equal(typeof commands.get('quick-compact')?.handler, 'function'); assert.equal(commands.get('compact'), 'native')
   for (const stop of stops.reverse()) stop(); assert.deepEqual([...commands], [['compact', 'native']])
 })
+
+test('failed persistence routes the next click to save-only or handoff, and copying does not run a command', async () => {
+  let plugin, options, component, reply, cursor, copied
+  const calls = [], hooks = []
+  const h = (type, props, ...children) => typeof type === 'function' ? type(props) : { type, props, children }
+  const react = { createElement: h, useRef: (value) => hooks[cursor++] ??= { current: value }, useEffect: (fn) => fn(),
+    useState(initial) { const i = cursor++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], (v) => { hooks[i] = v }] } }
+  const ctx = { inject(keys, fn) { if (keys.includes('remote.commands')) fn(this) }, slots: { inject(k, fn) { fn() }, register(o, c) { options = o; component = c } },
+    remote: { commands: { async execute(id, line) { calls.push(line); return { ok: true, value: { result: reply } } } } } }
+  runInNewContext(client, { document: { documentElement: { lang: 'zh' } }, navigator: { clipboard: { async writeText(t) { copied = t } } }, window: { __ModuleLoader__: { load(m) { plugin = m } } } })
+  plugin.factory(() => react).apply(ctx)
+  function button() { cursor = 0; return component({ sessionId: 'session', useAccess: () => true, useSession: () => false, ...options.inject() }).children[0] }
+  const click = async (kind, text) => { reply = { kind, text }; await button().props.onClick() }
+  await click('error', '[QC_SAVE_PENDING] error'); assert.equal(button().children[0], '重试保存')
+  await click('success', '[QC_SAVED] saved'); assert.match(button().children.join(''), /已保存/)
+  await click('error', '[QC_V4_SOURCE] v4 rejected source'); assert.equal(button().children[0], '生成交接')
+  await click('success', '[QC_HANDOFF] header\n\nvisible excerpt'); assert.equal(button().children[0], '复制交接'); await button().props.onClick()
+  assert.equal(copied, 'visible excerpt'); assert.deepEqual(calls, ['/quick-compact', '/quick-compact save', '/quick-compact', '/quick-compact handoff'])
+})

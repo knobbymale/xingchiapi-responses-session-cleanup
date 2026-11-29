@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.1
+
+- Fix quick checkpoints that DSH accepted into memory but its v4 JSONL writer refused to encode. Write the producer-owned source kind; still recognize 2.4.0 and migrated checkpoints.
+- Check the host's positive flush acknowledgement before replacing history and again after the append. A retry of an unconfirmed checkpoint saves only; `/quick-compact save` explicitly retries persistence without folding. Report a blocked writer, I/O failure or retired v4 message source separately.
+- For an already blocked queue, `/quick-compact handoff` prepares copyable excerpts of the live surface without a model request or a successful flush. It does not edit or repair the original log. The composer offers the corresponding recovery action.
+- Verified synthetic 115-reply checkpoints with the installed v3 and v4 encoders, temporary JSONL files and strict native restoration; the v4 encoder rejects the old source in the regression smoke.
+
 ## 2.4.0
 
 - Add **快捷压缩 / Quick compact** immediately beside the model picker, backed by the session-scoped `/quick-compact` command. It replaces a safe region of the idle DSH session with a local checkpoint, persists it before reporting success, and does not submit the draft, delete original events or call a model. The native `/compact` is unchanged.

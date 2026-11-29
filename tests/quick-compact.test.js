@@ -13,7 +13,7 @@ function harness() {
   const session = { get seq() { return log.length }, surface: { nodes }, eventAt: (i) => log[i], deriveEventMessage: (e) => e.message,
     requestHeader: () => ({ config: { provider: 'r' } }),
     append(type, message, options) {
-      const event = { seq: log.length, type, message }; log.push(event)
+      const event = { seq: log.length, type, message, data: message }; log.push(event)
       if (options) {
         const a = nodes.indexOf(options.surfaceOp.startSeq), b = nodes.indexOf(options.surfaceOp.endSeq)
         assert.deepEqual(nodes.slice(a, b + 1), options.sourceEventSeqs); assert.ok(a >= 0 && b >= a)
@@ -23,7 +23,7 @@ function harness() {
     } }
   const agent = { session, runMaintenance: (fn) => fn(signal) }
   const config = { selectedProviders: ['r'], preserveRecentMessages: 6, autoCompress: false }
-  const ctx = { tokenMeter: { measure: () => ({ nodes: nodes.map((seq) => ({ seq, tokens: 80 })) }), estimateMessage: (m) => Math.ceil(m.content[0].text.length / 3) }, sessions: { async flush(s) { assert.equal(s, session) } } }
+  const ctx = { tokenMeter: { measure: () => ({ nodes: nodes.map((seq) => ({ seq, tokens: 80 })) }), estimateMessage: (m) => Math.ceil(m.content[0].text.length / 3) }, sessions: { async flush(s) { assert.equal(s, session); return true } } }
   const run = (extra) => quickCommand(ctx, config).handler({ agent, signal, rawInput: '', ...extra })
   function add(role, content, extra = {}) {
     const m = { id: randomUUID(), source: { kind: role === 'assistant' ? 'model' : role }, role, content: typeof content === 'string' ? [{ type: 'text', text: content }] : content, ...extra }
@@ -78,8 +78,6 @@ test('selection, open turn, cancellation, malformed tool history and non-shrinki
     const reply = await h.run(mode === 'cancelled' ? { signal: AbortSignal.abort() } : {})
     assert.equal(reply.kind, mode === 'larger' ? 'success' : 'error', mode); assert.equal(h.writes.length, 0)
   }
-  const h = harness(); steps(h, 115); h.ctx.sessions.flush = async () => { throw Error('disk full') }
-  const r = await h.run(); assert.equal(r.kind, 'error'); assert.match(r.text, /保存失败/); assert.equal(h.writes.length, 1)
 })
 
 test('trusted native checkpoint permits the next request after an old saved fold; copied checkpoint text does not', async (t) => {
@@ -107,4 +105,52 @@ test('salient mid-message bilingual requirements, decisions, errors and next ste
   for (let i = 0; i < 80; i++) items.push({ role: i % 2 ? 'assistant' : 'user', content: 'ordinary filler ' + i })
   const { draft } = localDigest(items, items.length, null, 1024); assert.ok(draft.length <= 2048)
   for (const s of ['api/v1','parser.js','E_FORMAT','ci/check']) assert.ok(draft.includes(s), s)
+})
+
+test('quick compact writes the producer-owned source kind and only recognizes its own legacy or migrated notes', async () => {
+  const h = harness(); steps(h, 115)
+  const reply = await h.run(); assert.equal(reply.kind, 'success')
+  const note = h.writes[0].message, owner = '@local/xingchiapi-responses-cleanup'
+  assert.equal(note.source.kind, `plugin:${owner}`); assert.equal(note.source.plugin, undefined)
+  assert.equal(isQuickCheckpoint(note), true)
+  assert.equal(isQuickCheckpoint({ ...note, source: { ...note.source, kind: 'plugin', plugin: owner } }), true)
+  for (const source of [{ kind: 'plugin', plugin: 'other', quickCompact: 1 }, { kind: 'user', quickCompact: 1 }, { kind: 'plugin:other', quickCompact: 1 }]) assert.equal(isQuickCheckpoint({ ...note, source }), false)
+})
+
+test('no writer, missing API, failed baseline flush and preflight cancellation never replace the surface', async () => {
+  for (const [flush, reason] of [[async () => false, 'NO_WRITER'], [async () => undefined, 'NO_WRITER'], [null, 'NO_FLUSH'],
+    [async () => { throw Object.assign(Error('private path and payload'), { code: 'ENOSPC' }) }, 'ENOSPC']]) {
+    const h = harness(); steps(h, 115); h.ctx.sessions.flush = flush
+    const before = h.log.length, r = await h.run(); assert.equal(r.kind, 'error'); assert.match(r.text, /QC_SAVE_BLOCKED/)
+    assert.ok(r.text.includes(reason)); assert.doesNotMatch(r.text, /private path/); assert.equal(h.log.length, before); assert.equal(h.writes.length, 0)
+  }
+  const h = harness(), c = new AbortController(); steps(h, 115); h.ctx.sessions.flush = async () => { c.abort(); return true }
+  assert.equal((await h.run({ signal: c.signal })).kind, 'error'); assert.equal(h.writes.length, 0)
+})
+
+test('after post-append I/O failure every retry is save-only until positive confirmation', async () => {
+  const h = harness(); steps(h, 115); let n = 0
+  h.ctx.sessions.flush = async () => { if (++n === 1) return true; throw Object.assign(Error('do not echo contents'), { code: 'EACCES' }) }
+  const failed = await h.run(); assert.match(failed.text, /QC_SAVE_PENDING.*EACCES/); assert.equal(h.writes.length, 1)
+  h.ctx.tokenMeter.measure = () => { throw Error('A pending save must not plan another fold') }
+  assert.match((await h.run()).text, /QC_SAVE_PENDING/)
+  h.ctx.sessions.flush = async () => false; assert.match((await h.run({ rawInput: 'save' })).text, /QC_SAVE_PENDING.*NO_WRITER/)
+  h.ctx.sessions.flush = async () => true; const saved = await h.run(); assert.match(saved.text, /QC_SAVED/); assert.equal(saved.sourceEventSeq, h.writes[0].seq)
+  assert.match((await h.run({ rawInput: 'save' })).text, /QC_SAVED/); assert.equal(h.writes.length, 1)
+})
+
+test('old unacknowledged checkpoint after reload is saved without replanning; poisoned v4 queue still allows a read-only handoff', async () => {
+  const h = harness(), owner = '@local/xingchiapi-responses-cleanup'; steps(h, 115)
+  // A 2.4.0 message in the live surface, before this command instance existed.
+  h.add('user', 'Previous task: repair the importer', { source: { kind: 'plugin', plugin: owner, quickCompact: 1, quickSeq: h.session.seq } })
+  const noteSeq = h.session.seq - 1
+  h.add('user', [{ type: 'image', data: 'PRIVATE_IMAGE' }, { type: 'text', text: '继续检查 import.ts' }]); const length = h.log.length
+  let attempts = 0
+  h.ctx.sessions.flush = async () => { attempts++; throw Error('write failed', { cause: Error('format v4 message requires a producer-owned source kind') }) }
+  assert.match((await h.run()).text, /QC_V4_SOURCE/); assert.match((await h.run({ rawInput: 'save' })).text, /QC_V4_SOURCE/)
+  const handoff = await h.run({ rawInput: 'handoff' }); assert.equal(handoff.kind, 'success'); assert.match(handoff.text, /QC_HANDOFF/); assert.match(handoff.text, /继续检查 import\.ts/)
+  assert.doesNotMatch(handoff.text, /PRIVATE_(IMAGE|REASONING|ARGUMENT|RESULT)/); assert.equal(attempts, 2); assert.equal(h.log.length, length); assert.equal(h.writes.length, 0)
+  // For a transient error (e.g. on a v3 host) a later positive barrier suffices.
+  h.ctx.sessions.flush = async () => true; h.ctx.tokenMeter.measure = () => { throw Error('must not replan') }
+  const saved = await h.run(); assert.match(saved.text, /QC_SAVED/); assert.equal(saved.sourceEventSeq, noteSeq); assert.equal(h.writes.length, 0)
 })

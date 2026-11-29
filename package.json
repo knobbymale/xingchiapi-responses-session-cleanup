@@ -1,6 +1,6 @@
 {
   "name": "@local/xingchiapi-responses-cleanup",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Configurable DSH channel compression powered by billion-context's vendored acp-kernel, with a persistent 95-request cycle.",
   "type": "module",
   "license": "MIT",
