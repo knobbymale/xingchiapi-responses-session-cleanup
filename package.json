@@ -1,7 +1,7 @@
 {
   "name": "@local/xingchiapi-responses-cleanup",
-  "version": "1.5.0",
-  "description": "Removes stale xingchiapi Responses session headers and prompt cache keys at the final fetch boundary.",
+  "version": "2.1.0",
+  "description": "Configurable DSH channel compression powered by billion-context's vendored acp-kernel, with a persistent 95-request cycle.",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -11,16 +11,32 @@
     "xingchiapi",
     "openai-responses"
   ],
+  "engines": { "node": ">=20.3" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pretest": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "check": "node --check index.js && node --check lib/engine.js && node --check lib/wire.js && node --check lib/config.js && node --check lib/state.js && node --check lib/summary.js && node --check lib/response.js && node --check lib/client.js && node --check lib/provider-scope.js"
+  },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
   },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  },
   "exports": {
     ".": "./index.js",
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "lib/",
+    "dist/",
+    "vendor/",
+    "scripts/",
+    "tests/",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -30,6 +46,10 @@
   ],
   "icon": "./icon.svg",
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-api-remotes", "@deepseek-ai/dsh-client-ui-plugin-manager"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

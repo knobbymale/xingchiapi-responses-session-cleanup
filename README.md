@@ -1,106 +1,170 @@
-# xingchiapi Responses session cleanup
+# Configurable channel context compression
 
-A standalone, toggleable DSH Host plugin. It rewrites only the final outgoing `POST https://api.xingchiapi.com/v1/responses` request, after the OpenAI SDK has merged model defaults, provider/profile headers, authentication, and pi-ai's session-affinity headers.
+A toggleable DSH Host plugin for OpenAI Responses and Chat Completions compatible channels. It uses **acp-kernel from billion-context** to fold older conversation history into a model-generated continuation summary, retains recent history, and replays the saved fold on subsequent requests.
 
-When enabled, it removes exactly these fields from the upstream request:
+The package remains `@local/xingchiapi-responses-cleanup` and the Cordis bundle ID remains `xingchiapi-responses-cleanup`. Existing installations keep those identifiers; the v2 behavior is no longer limited to xingchiapi. Runtime requires **Node.js >=20.3**, including `AbortSignal.any` support.
 
-- every session-affinity header: `session-id`, `x-session-id`, `session_id`, `x-client-request-id`, and `x-session-affinity`
-- the top-level JSON body property `prompt_cache_key` (including duplicate occurrences)
+## Select providers in Settings (2.1)
 
-It does not touch authorization headers, the upstream URL, streaming responses, tool definitions or calls, or any other provider's requests. Other JSON values are preserved; when the body is rewritten, it is serialized back as compact JSON. If the body is not a JSON object, only the targeted headers are removed.
+**设置 → 插件 → 通用渠道上下文压缩 → 指定提供商**：勾选要按步数压缩的 DSH 提供商，可多选，改动对新请求生效。默认全不选，效果等同未安装：不计步、不读取或写入会话状态、不摘要，也不清理请求头。取消勾选不会删除已有计数或摘要；重新勾选后继续。未勾选时透传的是调用方原文，而不是之前保存的摘要。
 
-## Automatic history trim
+Open the bundle detail page in **Settings → Plugins**. Check the registered providers you want. The picker shows the display name and the exact DSH route ID where they differ. It stores **case-sensitive route IDs**, never model names, URLs, API keys or caller-supplied provider headers. Two providers sharing one endpoint, model and session have independent counts and folds. The host reads `options.provider` from the DSH `llm/stream` waterfall, including lazy and concurrent streams. Requests outside that scope, auxiliary calls tagged with a `purpose`, and unselected routes are untouched. Clearing the last box removes the fetch/stream interception; in-flight requests already admitted can finish.
 
-xingchiapi counts conversation turns from the `input` array, not from a header. When a request reaches **95 user turns** (95% of the provider's 100-turn limit), the plugin trims the history before sending:
+Both gates must match: a selected DSH provider **and** an enabled compatible endpoint in `channels`. Selecting a provider does not create a DSH provider or enable a disabled channel. The picker persists only `selectedProviders`; it does not replace channel settings. If the host lacks the provider waterfall there is no URL-only fallback.
 
-- it keeps all leading system/developer items, the **first task turn**, and the **most recent 93 turns**;
-- it replaces the omitted turns with one user-role digest message that lists the most recent 20 dropped user requests (160 characters each);
-- whole turns are dropped, so a `function_call` and its `function_call_output` are never separated;
-- previous digest messages are removed and carried forward, so they do not accumulate as extra turns;
-- the resulting request has **95 user turns**, which is the maximum context that leaves a five-turn margin below the hard limit.
+## Channels and configuration
 
-The trim is lossy: older tool outputs and discussion details are gone, and only a short digest of the dropped user requests remains. A session that already exceeds 100 turns is repaired on its next request. The defaults favour model quality; lower `targetTurns` if you want a smaller and cheaper request.
+The plugin configuration defines the channel list. Each enabled channel matches only outgoing `POST` requests to its exact origin and API path: `baseURL` plus `/responses` or `/chat/completions`. HTTPS is required except for HTTP loopback endpoints. Configure the provider route and credentials in DSH as usual; this plugin does not create a route or supply API credentials.
 
-## Configuration
+The xingchiapi Responses channel preset is enabled with session-identifier cleanup, but **no provider is selected by default**. OpenAI Responses and DeepSeek Chat Completions are available but disabled until selected. Add compatible providers as additional channel rows. An explicit `channels` list replaces the default list, so include every channel you want available.
 
-The bundle page in **Plugins** exposes a validated configuration form:
-
-| Field | Default | Meaning |
-|---|---|---|
-| `enabled` | `true` | Enable the cleanup and automatic trim. The bundle-row toggle is the primary switch. |
-| `autoTrim` | `true` | Trim history at the trigger. Set `false` to keep headers-only cleanup. |
-| `turnLimit` | `100` | Provider turn limit, used for the trigger/target defaults and the digest text. |
-| `triggerTurns` | `95` | Start trimming at this many user turns. |
-| `targetTurns` | `95` | Keep at most this many user turns. The default is the maximum context under a 95% trigger. |
-| `keepFirstTurn` | `true` | Keep the first task turn so the original goal survives. |
-| `digestTurns` | `20` | How many dropped user turns the digest summarizes. |
-| `digestChars` | `160` | Maximum characters per digest line. |
-
-For example, to reduce cost while keeping 60 turns:
+Use this as the bundle entry's `config:` block (if editing only its value, copy the fields below `config:`). Replace the custom example URL with your compatible provider's real API base URL. The custom channel is deliberately enabled in this example; OpenAI and DeepSeek remain optional.
 
 ```yaml
 config:
-  triggerTurns: 80
-  targetTurns: 60
+  enabled: true
+  selectedProviders: [xingchiapi]  # replace with the exact DSH route ID(s); [] = no interception
+  autoCompress: true
+  compressEvery: 95
+  preserveRecentMessages: 6
+  summaryMaxTokens: 4096
+  summaryTimeoutMs: 120000
+  summaryChunkChars: 60000
+  stateDirectory: ""
+  channels:
+    - id: xingchiapi
+      enabled: true
+      baseURL: https://api.xingchiapi.com/v1
+      api: responses
+      clearSessionIdentifiers: true
+      sessionHeader: ""
+    - id: openai
+      enabled: false
+      baseURL: https://api.openai.com/v1
+      api: responses
+      clearSessionIdentifiers: false
+      sessionHeader: ""
+    - id: deepseek
+      enabled: false
+      baseURL: https://api.deepseek.com/v1
+      api: chat-completions
+      clearSessionIdentifiers: false
+      sessionHeader: ""
+      summaryTokenField: max_tokens
+    - id: custom-compatible
+      enabled: true
+      baseURL: https://api.example.com/v1
+      api: responses
+      clearSessionIdentifiers: false
+      sessionHeader: x-my-stable-session
 ```
 
-To retain even more context, raise both up to `99`; values above the trigger are clamped to the trigger.
+To use the custom channel with Chat Completions, change its `api` to `chat-completions`. `baseURL` is the API base, not the complete endpoint. Channel IDs and derived endpoints must be unique. `sessionHeader` names a header your client actually supplies; it does not add that header. Leave it empty to use automatic session detection.
 
-## Why remove `session_id` too?
+| Global field | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Enable the plugin. `false` bypasses all rewriting, including session cleanup. |
+| `selectedProviders` | `[]` | DSH route IDs selected in the plugin page. A missing or empty list bypasses everything. |
+| `channels` | xingchiapi enabled; OpenAI/DeepSeek disabled | Channel selection, protocol, matching, and per-channel cleanup. |
+| `autoCompress` | `true` | Create a new fold when the successful-request counter reaches the threshold. Existing saved folds are still replayed when `false`. |
+| `compressEvery` | `95` | Successful ordinary model requests per compression cycle, not user turns or history-item count. |
+| `preserveRecentMessages` | `6` | Minimum recent ordinary history items to retain; tool/reasoning groups may require retaining more. |
+| `summaryMaxTokens` | `4096` | Maximum output tokens for each summary request. |
+| `summaryTimeoutMs` | `120000` | Timeout for each summary request, in milliseconds. |
+| `summaryChunkChars` | `60000` | Maximum characters per summary-input fragment; longer prefixes are summarized in fragments with a running summary. |
+| `stateDirectory` | empty | Empty uses `~/.dsh/generic-responses-context` under the current OS user's home directory. Set an explicit directory to choose another location. |
 
-xingchiapi enforces two different counters, and they need different fixes:
+Each channel has `id`, `enabled`, `baseURL`, `api` (`responses` or `chat-completions`), `clearSessionIdentifiers`, optional `sessionHeader`, and `summaryTokenField`. For Chat summaries, `summaryTokenField: auto` reuses `max_completion_tokens` or `max_tokens` when present on the ordinary request, and otherwise uses `max_completion_tokens`; explicitly select either field to override. Responses summaries use `max_output_tokens`. The plugin wraps the final fetch boundary after provider headers and authentication are merged. Unmatched endpoints and disabled channels pass through unchanged; a trailing slash on the complete outgoing API path does not match.
 
-- `session_request_limit_exceeded`: **100 upstream requests per session identifier**. pi-ai sends the DSH Session id as `session_id` and `x-client-request-id`; removing only `prompt_cache_key` left those headers in place, so the proxy kept counting against the same upstream session. Stripping the affinity headers makes every request a fresh upstream session and resets this counter.
-- `session_turn_limit_exceeded`: **100 turns in the conversation history carried by the request**. That count comes from the `input` messages, not from a header. The automatic history trim above reduces a request to 95 user turns by default before it is sent.
+## Successful-request cycles
 
-A real DSH session illustrates both: it reached `session_request_limit_exceeded` exactly at upstream request 100, then reached `session_turn_limit_exceeded` when its history contained more than 100 user-role turns. With `targetTurns: 80`, the same session resumed successfully: its next request was trimmed from 117 to 80 user turns and returned `200 text/event-stream`.
+The counter advances once for a **successfully completed ordinary model request**, including a model continuation after a tool result. Several model requests can belong to a single user turn. HTTP failures, cancelled requests, incomplete streams, and the plugin's own summary requests do not advance it. A successful HTTP status alone does not establish model completion. Streaming responses count only at normal EOF after terminal success; Chat Completions also requires `[DONE]`. Chat results stopped by `length`, `content_filter`, or an unknown finish reason do not count. If Chat requests `n` choices, all requested choice indexes must finish successfully; together they count as **one** request. Consumers must drain an SSE body to EOF or cancel it: receiving the terminal frame while a read is still pending is not EOF.
 
-The trade-off of removing the affinity headers is intentional: no upstream session affinity or prompt-cache reuse. The rewrite happens at the global `fetch` boundary used by the OpenAI SDK, which is the last point before network I/O. A later DSH plugin cannot put these fields back, because no header or body merging runs after this point.
+With `compressEvery: 95`, the first 95 successful ordinary requests establish the first cycle. Compression runs **before request 96** is sent. After another 95 successful ordinary requests, it runs **before request 191**, then before 286, and so on. These numbers describe the all-success path; failed or cancelled attempts do not consume a position in the cycle. The count is local to the stable provider/channel/session state and persists across restarts.
 
-## Install from GitHub
+When compression is due, the adapter selects a safe older prefix, asks the same channel and model for a semantic continuation summary, and applies it through the vendored kernel. It stores the resulting summary and hash coverage, resets the cycle, and sends the ordinary request with that prefix replaced. At the next fold, the previous summary is merged with newly covered history rather than accumulating one summary per cycle. Summary generation can require multiple upstream requests and adds latency and token cost. If the upstream explicitly refuses a summary (even with accompanying text), or summarization, kernel coverage validation, or fold persistence fails, the ordinary request is not sent. Retry with the same complete history and stable session ID; the previous saved cycle remains in effect.
 
-The package is not published to npm; install it from its Git repository.
+This policy is not the v1 user-turn trim and does not promise a particular provider history-item limit, token budget, or exemption from upstream quotas. Summarization is lossy and can omit or distort details.
 
-1. Create a public repository whose **root** contains this folder's `package.json`, `index.js`, `cordis.patch.yml`, `locale/`, and `icon.svg`. Upload the folder's contents, not an extra nested folder.
-2. In DSH open **Plugins → Add plugin**, paste the repository URL, for example:
+## Stable sessions and complete history
 
-   ```text
-   https://github.com/OWNER/xingchiapi-responses-cleanup
-   ```
+For every matched enabled channel, send a stable identifier for the same conversation. With an empty `sessionHeader`, the adapter checks these headers in order:
 
-   The Host checks the Git host, installs the package with pnpm, and selects the bundle.
-3. If the bundle is installed but not running, enable the **xingchiapi Responses session cleanup** row in Plugins.
+1. `x-acp-session`
+2. `session_id`
+3. `session-id`
+4. `x-session-id`
 
-From a terminal, the package can also be added with the profile's pnpm forwarder:
+A configured `sessionHeader` replaces that automatic header list. If no selected header contains a value, the adapter falls back to `metadata.session_id`, then `metadata.conversation_id` in the request body. A missing or invalid stable identifier fails closed. Request IDs, including `x-client-request-id`, are not session identities; do not use a random per-request value as `sessionHeader`.
 
-```sh
-dsh plugin --profile <profile> add https://github.com/OWNER/xingchiapi-responses-cleanup
+The caller must continue providing the **full original history**, including items already covered by a saved fold. The plugin validates that prefix against saved hashes and substitutes the fold itself. For Responses, do not use `previous_response_id`, `conversation`, or `item_reference` in place of full input history. Background responses are unsupported. A string `input` is accepted as one user item, but it does not replace the full-history requirement for a continuing session.
+
+Editing, forking, truncating, or natively compacting an already covered prefix causes `HISTORY_DIVERGED`: the ordinary request is blocked rather than silently replaying inconsistent state or sending the old prefix. Use a new stable session ID for an intentional fork or edited history. Changing the channel ID, endpoint, protocol, state directory, or stable session identifier can select new state; it does not carry the old fold or request count forward. Rotating API credentials preserves the same session state and fold. For separate tenants, use distinct channel IDs or stable session IDs.
+
+Leading system/developer messages and Responses top-level `instructions` remain in the ordinary request. System/developer messages embedded after ordinary history are rejected. Tool calls and outputs must have complete, unique, ordered call-ID pairs. Legacy Chat `function_call`/`role: function` groups must also be complete. Fold boundaries keep those groups and related Responses reasoning bursts together. Media and other unsupported prefix items can prevent a safe fold; if no additional safe prefix exists when compression is due, the request is blocked for explicit resolution instead of dropping those items.
+
+## Session-identifier cleanup
+
+Cleanup is **per channel**, controlled by `clearSessionIdentifiers`; its default is `true` for xingchiapi and `false` for the other built-in channels. The stable session is identified locally before outgoing cleanup.
+
+When enabled for an ordinary request, cleanup removes:
+
+- headers `x-acp-session`, `session_id`, `session-id`, `x-session-id`, `x-client-request-id`, `x-session-affinity`, and any configured `sessionHeader`;
+- top-level body fields `prompt_cache_key`, `session_id`, and `conversation_id`;
+- `metadata.session_id` and `metadata.conversation_id`.
+
+Other header values, including authentication, are retained; `content-length` is recalculated for the rewritten body. Summary requests also clear these known session identifiers and idempotency headers. Cleanup can affect session affinity and cache reuse. It does not sanitize arbitrary custom headers or fields and does not establish a privacy or quota guarantee.
+
+## Local state and privacy
+
+The default state directory is `~/.dsh/generic-responses-context` (`%USERPROFILE%\.dsh\generic-responses-context` on a typical Windows installation). Each hashed state key separates provider route ID, channel, endpoint, protocol, and stable session identity; it does not include API credentials. State includes the saved **summary, cycle and lifetime counts, compression count, and SHA-256 coverage hashes** for folded history items. It is not a full raw-history archive, but summaries can contain sensitive conversation details and hashes are not a privacy boundary. Protect the directory, its backups, and shared-machine access.
+
+Ordinary requests and summary requests still go to the selected upstream provider. Summary requests transmit the selected historical prefix, and later folds transmit the previous summary plus newly covered history. Authentication is required and forwarded to that provider. This plugin makes **no zero-exfiltration or absolute privacy guarantee**. A fold changes future request content; it does not erase data already received or retained by the provider.
+
+While the plugin is enabled, `autoCompress: false` stops creating new folds but **continues replaying an existing saved summary**. The successful-request counter still advances. Re-enabling automatic compression after the threshold has been reached makes a new fold due on the next ordinary request.
+
+Disabling the bundle, setting global `enabled: false`, deselecting a provider, or disabling a channel is a complete bypass, including no sanitization. The caller's original history and identifiers are then sent unchanged; previously folded raw history may be sent upstream again. Re-enabling can replay a saved fold only if the original prefix still matches. Deleting state similarly removes the saved fold and count, allowing the caller's original history to be sent again. Do not use disabling or deleting state as a privacy-preserving reset.
+
+State access is serialized per session, with a lock file to reject conflicting processes. Invalid or unreadable saved state fails closed. In particular, a saved compression count without its fold, or contradictory cycle/lifetime counts, blocks both summary and ordinary traffic rather than replaying original history. If saving the count of an already successful request fails, the adapter preserves the lock; subsequent requests fail with `STATE_BUSY` until manual recovery, preventing an unrecorded success from silently resetting the cycle. Resolve the storage failure and confirm that no process is using the session before touching a leftover `.lock` file. After `COMPLETION_SAVE_FAILED`, reconcile or restore the successful-request count and saved fold before removing the lock; deleting the lock alone resumes stale counts and breaks the cycle guarantee. A crash can also leave uncertain in-flight completion, which requires explicit reconciliation.
+
+## Install and upgrade
+
+**From 2.0:** `selectedProviders` is not inferred from old channel IDs. Explicitly opt in after upgrade. A 2.0 state file or lock for the same channel/session has no provider owner: selected traffic stops with `UNSCOPED_STATE` rather than guessing, mixing histories, or resending a previously folded prefix. Leave the old files intact. For a fresh conversation, start with a new stable session ID and only the history you intend to send. If retaining a verified single-owner session, stop all writers and back up the directory before any manual migration; never blindly delete a lock or discard an old fold. For an offline, verified migration, keep the original in a backup **outside** the active directory, retain the JSON contents unchanged, and use `SHA256(UTF8(JSON.stringify([oldKey, providerId]))) + ".json"` as the new filename (`oldKey` is the original 64-character filename without `.json`). Do not overwrite an existing destination or migrate ambiguous/mixed-provider state.
+
+The package is distributed from its Git repository. In DSH, open **Plugins → Add plugin**, enter the repository URL, and enable the bundle. Keep the package root intact, including the entry point, `lib/`, generated `dist/`, vendored source/notices, Cordis patch, and locales. Enable only one copy of this fetch wrapper per process.
+
+The package name `@local/xingchiapi-responses-cleanup` and Cordis bundle ID `xingchiapi-responses-cleanup` are unchanged. The Plugins configuration form now exposes generic channels and successful-request compression settings.
+
+The old `autoTrim`, `turnLimit`, `triggerTurns`, `targetTurns`, `keepFirstTurn`, `digestTurns`, and `digestChars` knobs are **not migrated or used by v2**. Replace them with the new configuration explicitly. V2 starts new local count/fold state after upgrading from v1; it cannot reconstruct successful-request counts or semantic summaries from the old trim settings or diagnostic trail. Existing provider-side history and limits do not reset simply because the plugin was upgraded.
+
+## Attribution and licensing
+
+This product uses **acp-kernel** and **billion-context** by **ranxianglei**:
+
+- <https://github.com/ranxianglei/acp-kernel>
+- <https://github.com/ranxianglei/billion-context>
+
+The vendored source is pinned to billion-context commit **`24ba3ad09e82bdeddbc44aaa65545681ef4213bf`**, whose in-repository kernel version is **`0.0.214`**. It is not a floating npm kernel dependency. The host adapter supplies channel matching, summary calls, successful-request counting, and persistence; the kernel supplies compression application and rendering, not the 95-request policy or the LLM transport.
+
+The project's own code is MIT-licensed in [LICENSE](<LICENSE>). The retained upstream license in [the vendored LICENSE](<vendor/billion-context-kernel/LICENSE>) contains the MIT license and an **additional product-surface attribution term** requiring visible credit and upstream links. Preserve those notices and attribution when redistributing. [SOURCE.md](<vendor/billion-context-kernel/SOURCE.md>), [UPSTREAM-PROVENANCE.md](<vendor/billion-context-kernel/UPSTREAM-PROVENANCE.md>), and [upstream-package.json](<vendor/billion-context-kernel/upstream-package.json>) record the source, provenance, and version.
+
+## Validation status
+
+Validation was run locally on the current v2 working tree (Node.js 24.19.0, pnpm 10.26.1); it did not contact a real model provider or install the plugin into DSH.
+
+Commands and results:
+
+```powershell
+pnpm run build
+pnpm run check
+pnpm test
+New-Item -ItemType Directory -Force .session-state | Out-Null
+npm pack --dry-run --json --cache .session-state/npm-cache > .session-state/pack-dry-run.json
+npm pack --json --cache .session-state/npm-cache > .session-state/pack-result.json
+node scripts/verify-vendor.mjs
+node scripts/verify-package.mjs
 ```
 
-That command installs the package and selects its bundle; enable the **xingchiapi Responses session cleanup** row in Plugins if it is not running.
+All commands above passed. `build` generated `dist/kernel.js`; `test` rebuilt it and passed 46 tests. `verify-vendor` compared 87 source files plus 3 license/metadata files byte-for-byte against the local upstream checkout verified against the pinned commit. It requires a local upstream checkout at `.upstream/billion-context-source`, or an explicit checkout path as its first argument; that checkout is not needed at runtime. `verify-package` uses the JSON inventory from `npm pack`, system `tar`, and physical copies of the declared production dependency closure from the development install. It verifies the archive SHA-512 against the pack result, checks the actual tar inventory and compares every extracted file with this working tree. It blocks ESM and CommonJS imports outside the isolated tree and runs a local HTTP summary/fold/reload smoke test with no development dependencies. This is an isolated archive verification, not a fresh registry installation.
 
-## Toggle
-
-Enable or disable the **xingchiapi Responses session cleanup** row in DSH's Plugins list. Disabling the row unloads the wrapper and restores the previous `fetch`. The bundle page also renders the configuration form above; an explicit `enabled: false` has the same effect as disabling the row.
-
-## Diagnostic trail
-
-When a sanitized request is sent, the plugin appends one JSON line to the OS temp directory:
-
-`%TEMP%\dsh-xingchiapi-responses-cleanup.log`
-
-Each line records the URL, method, final header **names**, which targeted headers were removed, body byte counts, whether `prompt_cache_key` was removed, whether history was trimmed, the user-turn counts before/after the trim, how many turns were dropped, which session-related header names remain, the upstream HTTP status, and the response content type. It never records header values, prompts, credentials, or response content. The file rotates to `.1` at 512 KiB.
-
-## Scope and limitations
-
-- The endpoint match is exact: HTTPS host `api.xingchiapi.com`, path `/v1/responses`. Changing the route's `baseURL` or API mode requires updating `TARGET_HOSTNAME`/`TARGET_PATH`.
-- The wrapper only matches `POST`; model discovery and other requests are untouched.
-- If the request body is a non-readable stream rather than a string/buffer, the body is left unchanged while the targeted headers are still removed.
-- The history trim is lossy and applies to this provider only. It drops whole turns, keeps the first task turn and the recent 93 turns by default, and preserves tool call/output pairing, but it cannot preserve every old detail. A large retained window still costs tokens; lower `targetTurns` to trade context for cost.
-
-## Verification
-
-Verified with real DSH sessions (headless DSH process, xingchiapi route, `gpt-6.1-sol`): consecutive upstream requests returned `200 text/event-stream`, a `read` tool call completed, and the final answer quoted the tool result. The diagnostic trail showed `prompt_cache_key` removed and every session-affinity header removed, including `session_id` and `x-client-request-id`; `authorization` remained. A separate run injected `session-id`/`x-session-id` through provider `headers`; all spellings were removed at the final boundary while an unrelated probe header survived.
-
-The history trim was verified end-to-end with `targetTurns: 80` on the real failing session `session-39d0180c-...`: its next request had **117 user turns**, was trimmed to **80** (38 turns dropped), returned `200 text/event-stream`, and the model produced a coherent continuation of the prior audit. That request used 324,331 input tokens, so trimming reduces the turn count rather than the token bill. The default `targetTurns: 95` uses the same algorithm and was observed trimming **118 to 95** (24 turns dropped, five-turn margin); its end-to-end retest coincided with an upstream `503 Service temporarily unavailable`, so recheck it when the provider is healthy.
-
+The 46 automated tests use real local HTTP captures for both protocols and cover the 95-step cadence (compression before requests 96 and 191), persistence/reload, folded-prefix omission, summary chunking/failure/retry, HTTP/JSON/SSE errors, cancellation, locks/write failures, live provider selection/clearing, shared-endpoint isolation, settings write conflicts, session/channel behavior, history divergence, and tool/reasoning grouping. The isolated archive smoke test also verifies the generated kernel and configuration work without reaching into the checkout or loading development dependencies. A separate headless Chrome/React check with mock DSH settings services exercised the displayed provider checkboxes, selection and clearing. No live-provider compatibility, real credentials, or end-to-end DSH host installation was tested; provider-specific request limits and summary quality remain unverified.

@@ -1,4 +1,8 @@
 node_modules/
+.upstream/
+.session-state/
+coverage/
+*.tgz
 *.log
 .DS_Store
 Thumbs.db

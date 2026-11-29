@@ -1,5 +1,65 @@
 # Changelog
 
+## 2.1.0
+
+- Add **Selected providers** to the bundle detail page. Check DSH provider display names to opt in; persist exact route IDs, with revision-checked live updates. Both provider and endpoint must match. The default (including upgrades) is **none**.
+- No selected providers means no fetch wrapper. Unselected, unknown and auxiliary requests are passed through without parsing, sanitization, state access, counting or summary replay. Deselecting does not erase saved state.
+- Scope provider identity to each DSH stream and each iterator operation, not a process-wide “current model”. Separate counts and folds even for providers sharing the same endpoint, model and session. Block ambiguous pre-2.1 state rather than attributing it to the wrong provider.
+
+## 2.0.0
+
+- Replace the v1 user-turn trim/digest with model-generated continuation summaries
+  applied through a fixed vendored billion-context/acp-kernel source snapshot:
+  commit `24ba3ad09e82bdeddbc44aaa65545681ef4213bf`, kernel `0.0.214`.
+  Retain upstream license, provenance, and product-surface attribution notices.
+- Support configurable OpenAI Responses and Chat Completions compatible channels:
+  xingchiapi Responses enabled by default, optional OpenAI Responses and DeepSeek
+  Chat Completions, and custom enabled compatible channels. Session-identifier
+  cleanup is selected per channel rather than applied to every provider.
+- Keep package name `@local/xingchiapi-responses-cleanup` and Cordis bundle ID
+  `xingchiapi-responses-cleanup` unchanged. Runtime minimum is Node.js >=20.3
+  because summary cancellation uses `AbortSignal.any`.
+- Count successfully completed ordinary model requests, not user turns. The
+  default 95-request cycle compresses before requests 96, 191, and so on on the
+  all-success path. Streaming counts only at normal EOF after terminal success
+  (`[DONE]` for Chat); failures, cancellation, incomplete streams, length,
+  content-filter, unknown finish reasons, and summary requests do not advance
+  the counter. Cancelling a pending read after a terminal frame is not EOF.
+  When `n` Chat choices are requested, all must finish to count one request.
+- Identify sessions from a configured stable `sessionHeader`, or automatically
+  from `x-acp-session`, `session_id`, `session-id`, and `x-session-id`; fall back
+  to body `metadata.session_id` or `metadata.conversation_id`. Request IDs are
+  not session IDs. State identity excludes API credential digests, so credential
+  rotation does not reset a fold; use distinct channel IDs or session IDs for
+  separate tenants.
+- Require full original history, preserve leading system/developer instructions,
+  complete modern and legacy Chat tool groups, and Responses reasoning bursts;
+  fail closed on invalid or divergent folded history, unsafe fold boundaries, or
+  summary/state failures (including explicit refusal with text, a missing saved
+  fold, or inconsistent counters). Exact endpoint matching does not normalize a trailing
+  slash on the outgoing path.
+- Allow per-channel Chat summary token selection (`auto`, `max_tokens`, or
+  `max_completion_tokens`); `auto` reuses a field present in the ordinary request
+  and otherwise uses `max_completion_tokens`. Responses uses `max_output_tokens`.
+- Persist the summary, request counts, compression count, and hash coverage in
+  `stateDirectory` (default `~/.dsh/generic-responses-context`). V1 trim knobs
+  are not migrated; v2 starts new count/fold state after a v1 upgrade. If a
+  successful-count save fails, the session lock remains for manual recovery
+  rather than allowing an unrecorded success to reset the cycle.
+- Continue replaying saved folds with `autoCompress: false`. Disabling the plugin
+  or a channel bypasses all rewriting and sanitization, so the caller's original
+  history may be sent upstream again. Summary calls transmit history to the
+  selected provider; no zero-exfiltration or absolute privacy guarantee is made.
+- Validation performed on Node.js 24.19.0 / pnpm 10.26.1: `pnpm run build`, `pnpm run check`, `pnpm test` (41 passed), `npm pack --dry-run --json`, `npm pack --json`, `node scripts/verify-vendor.mjs`, and `node scripts/verify-package.mjs` all passed. The archive integrity, actual file list and extracted file contents were checked against the pack result and current tree. The isolated package smoke test loaded only declared production dependencies and exercised local HTTP summary/fold/reload. No live-provider behavior or DSH host installation was tested.
+
+## Historical upstream evidence — 1.x, not v2 verification
+
+The original release entries below are preserved as historical upstream evidence.
+Their trim settings, provider observations, and statements such as “Verified”
+apply to the old 1.x implementation only. They are not evidence that v2 builds,
+passes tests, reproduces those upstream outcomes, or bypasses provider limits.
+Current v2 code and requirements take precedence over these historical claims.
+
 ## 1.5.0
 
 - Expose the trim behavior through a validated plugin configuration form:
