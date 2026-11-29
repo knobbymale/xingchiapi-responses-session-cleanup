@@ -15,7 +15,7 @@ const integrity = 'sha512-' + createHash('sha512').update(await readFile(archive
 assert.equal(integrity, metadata.integrity, 'archive does not match npm pack result')
 const paths = new Set(metadata.files.map((file) => file.path))
 const required = [
-  'index.js', 'lib/client.js', 'lib/provider-scope.js', 'dist/kernel.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json',
+  'index.js', 'lib/client.js', 'lib/provider-scope.js', 'lib/quick-compact.js', 'lib/local-summary.js', 'dist/kernel.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json',
   'CHANGELOG.md', 'README.md', 'LICENSE', 'tests/integration.test.js', 'scripts/package-smoke.mjs',
   ...['LICENSE', 'SOURCE.md', 'UPSTREAM-PROVENANCE.md', 'upstream-package.json'].map((file) => `vendor/billion-context-kernel/${file}`),
 ]

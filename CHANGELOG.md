@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+- Add **快捷压缩 / Quick compact** immediately beside the model picker, backed by the session-scoped `/quick-compact` command. It replaces a safe region of the idle DSH session with a local checkpoint, persists it before reporting success, and does not submit the draft, delete original events or call a model. The native `/compact` is unchanged.
+- Give constraints, decisions, blockers and next steps a share of the local digest budget even when buried in the middle of long histories. Keep verbatim recent messages, tool groups, attachments and the most recent human request out of a manual fold. Report the visible model-turn reduction and the host's estimated size before/after.
+
+## 2.3.0
+
+- Use a local, bounded history digest for xingchiapi's default 95-step cycle and 100-turn recovery. Compression itself makes no model request on this route. `summaryMode: local` forces this on other routes; `model` retains semantic-only compression.
+- In `auto`, an explicit session-limit error while generating a model summary on another route also selects local compression, without retrying failed chunks, committing partial output or changing ordinary success counts. Native DSH compaction and account quotas are unchanged.
+
 ## 2.2.0
 
 - Add **一键更新 / Update plugin** to the plugin detail page. On click, compare the installed stable version to this project's GitHub `main` and ask the DSH plugin manager to install the verified commit when newer. Show progress, errors and restart requirements without changing provider settings or session state.

@@ -102,7 +102,7 @@ test('unscoped old state blocks selected traffic but never disables passthrough'
 
 test('settings page lists live display names, saves exact route IDs and clears by revision', async () => {
   let module, slot
-  const ctx = { slots: { inject: (_, install) => install(), register: (options, component) => { slot = { options, component } } } }
+  const ctx = { inject(_, install) { install(this) }, slots: { inject: (_, install) => install(), register: (options, component) => { if (options.name === 'plugins.bundle.config') slot = { options, component } } } }
   const ok = (value) => ({ ok: true, value })
   let selected = [], revision = 3
   ctx.remote = {

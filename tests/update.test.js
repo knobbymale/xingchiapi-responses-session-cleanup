@@ -30,8 +30,8 @@ function fixture({ bundle, read, install, list } = {}) {
     return Response.json(manifest)
   }
   runInNewContext(client, { window: { __ModuleLoader__: { load(m) { plugin = m } } }, fetch, AbortSignal })
-  plugin.factory(() => ({})).apply({ remote: { pluginManager: manager }, slots: {
-    inject(_, run) { run() }, register(row) { update = row.inject().update },
+  plugin.factory(() => ({})).apply({ inject(_, run) { run(this) }, remote: { pluginManager: manager }, slots: {
+    inject(_, run) { run() }, register(row) { if (row.name === 'plugins.bundle.config') update = row.inject().update },
   } })
   return { update, installs, urls }
 }
