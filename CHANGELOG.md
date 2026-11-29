@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0
+
+- Add **一键更新 / Update plugin** to the plugin detail page. On click, compare the installed stable version to this project's GitHub `main` and ask the DSH plugin manager to install the verified commit when newer. Show progress, errors and restart requirements without changing provider settings or session state.
+
 ## 2.1.1
 
 - Fix sending a task in a long-running xingchiapi conversation when the local success counter is still below 95. Check the history that will actually be sent for 100 visible model turns (including tool-only steps); previously folded turns do not count again. The optional per-channel `historyTurnLimit` can also be set on compatible endpoints.
