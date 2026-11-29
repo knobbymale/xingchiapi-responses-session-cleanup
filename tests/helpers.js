@@ -40,6 +40,7 @@ export async function fixture(t, api = 'responses', overrides = {}) {
   const captures = []
   const captured = new EventEmitter()
   let summaryMode = 'success'
+  let ordinaryMode
   const server = createServer(async (req, res) => {
     try {
       const chunks = []
@@ -52,8 +53,9 @@ export async function fixture(t, api = 'responses', overrides = {}) {
       const entry = { body, raw, headers: req.headers, method: req.method, url: req.url, isSummary }
       captures.push(entry)
       captured.emit('capture', entry)
-      const configuredMode = isSummary ? summaryMode : req.headers['x-test-mode'] ?? (body.stream ? 'sse-success' : 'success')
+      const configuredMode = isSummary ? summaryMode : ordinaryMode ?? req.headers['x-test-mode'] ?? (body.stream ? 'sse-success' : 'success')
       const mode = typeof configuredMode === 'function' ? configuredMode(entry, captures) : configuredMode
+      if (typeof mode === 'object') { res.writeHead(mode.status, { 'content-type': 'application/json' }); res.end(mode.text); return }
       if (mode === 'http-error') { res.writeHead(503, { 'content-type': 'application/json' }); res.end('{"error":"unavailable"}'); return }
       if (mode === 'invalid-json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{broken'); return }
       if (String(mode).startsWith('sse-')) {
@@ -99,6 +101,7 @@ export async function fixture(t, api = 'responses', overrides = {}) {
       }
     },
     setSummaryMode(mode) { summaryMode = mode },
+    setOrdinaryMode(mode) { ordinaryMode = mode },
     reload(changes = {}) { Object.assign(config, changes); fetch = createContextFetch(nativeFetch, config, {}, () => 'test-provider') },
     async send(items, options = {}) {
       const { session = 'session-A', mode, ...rest } = options

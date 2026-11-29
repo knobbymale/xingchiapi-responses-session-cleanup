@@ -364,7 +364,7 @@ test('missing fold or inconsistent saved counters block replay after reload', as
   const key = digest([identifySession(channel, new Headers(f.headers()), {}), 'test-provider'])
   const path = join(f.stateDirectory, `${key}.json`)
   const before = f.captures.length
-  for (const bad of [{ fold: null }, { completedSteps: 3 }, { compressions: 0 }, { compressions: 2 }]) {
+  for (const bad of [{ fold: null }, { completedSteps: 3 }, { compressions: 0 }, { compressions: 2 }, { zeroStepCompressions: 1 }, { zeroStepCompressions: -1 }]) {
     await writeFile(path, JSON.stringify({ ...saved, ...bad }))
     f.reload({ autoCompress: false })
     await assert.rejects(f.send(items), { code: 'STATE_CORRUPT' })

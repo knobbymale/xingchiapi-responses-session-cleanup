@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1
+
+- Fix sending a task in a long-running xingchiapi conversation when the local success counter is still below 95. Check the history that will actually be sent for 100 visible model turns (including tool-only steps); previously folded turns do not count again. The optional per-channel `historyTurnLimit` can also be set on compatible endpoints.
+- On an explicit HTTP 400 `session_turn_limit_exceeded` rejection from a selected channel, save a safe fold and retry the task at most once, even when no local success has been recorded. Unrelated errors and failed streams are not retried. `autoCompress: false` disables both triggers without discarding a saved fold.
+
 ## 2.1.0
 
 - Add **Selected providers** to the bundle detail page. Check DSH provider display names to opt in; persist exact route IDs, with revision-checked live updates. Both provider and endpoint must match. The default (including upgrades) is **none**.
